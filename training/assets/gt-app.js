@@ -15,6 +15,12 @@
       return GT.api('tMe').then(function (r) { me = r; render(); })
         .catch(function (e) {
           if ((window.GT_CONFIG || {}).mode !== 'demo' && !GT.store.get('cg_token')) return renderSignIn();
+          // Trainers and admins aren't trainees: send them straight to the trainer dashboard.
+          if (/not enrolled/i.test(String(e && e.message))) {
+            root.innerHTML = '<div class="center-card card"><p class="muted">Checking your access…</p></div>';
+            return GT.api('trOverview').then(function () { window.location.replace('trainer.html'); })
+              .catch(function () { root.innerHTML = GT.notOpenCard(e, 'Not enrolled yet'); });
+          }
           root.innerHTML = GT.notOpenCard(e);
         });
     }
