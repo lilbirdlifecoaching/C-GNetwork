@@ -49,13 +49,14 @@
         }).join('') + '</tbody></table></div>';
       h += '<div class="card"><h3>Invite a trainee</h3><div class="grid2"><div class="field"><label>Name</label><input type="text" id="invName"></div><div class="field"><label>Email</label><input type="email" id="invEmail"></div></div>' +
         '<div class="grid2"><div class="field"><label>Cohort</label><input type="text" id="invCohort" placeholder="e.g. Founding cohort, Feb 2027"></div><div class="field"><label>Role</label><select id="invRole"><option value="trainee">Trainee</option><option value="trainer">Trainer</option></select></div></div>' +
-        '<button class="btn btn-dark" id="invite">Invite</button></div>';
+        '<button class="btn btn-dark" id="invite">Invite</button><p class="small muted" style="margin-top:.6rem">Only coaches already on the network (or admins) can be invited, because they\'re the only people who can receive a sign-in code.</p></div>';
       return h;
     }
 
     function detailHtml() {
       var t = detail.trainee, s = detail.summary;
       var h = '<button class="link-btn" id="back">← back to cohort</button><div class="eyebrow" style="margin-top:.8rem">' + esc(t.cohort || '') + '</div><h1>' + esc(t.name || t.email) + '</h1><p class="lede">' + esc(t.email) + '</p>';
+      if (!s.signedOffAt) h += '<p style="margin:-.4rem 0 1rem"><button class="btn btn-ghost btn-sm" id="remove">Remove from training</button></p>';
       if (s.signedOffAt) h += '<div class="alert ok">Accredited on ' + esc(GT.date(s.signedOffAt)) + '. The lil\' bird badge is on their coachesandguides.com profile.</div>';
       h += '<div class="grid2"><div class="card"><h3>Accreditation gates</h3>' + s.gates.map(function (g) { return '<div class="gate"><span class="tick ' + (g.met ? 'done' : g.have ? 'half' : '') + '"></span><span>' + esc(g.label) + '</span><span class="count">' + (g.id === 'flags' ? (g.met ? 'clear' : 'open') : g.have + ' / ' + g.need) + '</span></div>'; }).join('') +
         (s.signedOffAt ? '' : '<button class="btn ' + (s.ready ? 'btn-gold' : 'btn-ghost') + '" id="signoff" style="margin-top:1rem"' + (s.ready ? '' : ' disabled') + '>Sign off and award badge</button>' + (s.ready ? '' : '<p class="small muted" style="margin-top:.4rem">Unlocks when every gate is met.</p>')) + '</div>';
@@ -90,14 +91,40 @@
     function callName(id) { var c = C.CALLS.filter(function (x) { return x.id === id; })[0]; return c ? c.title : 'Outside a call'; }
 
     function act(action, payload, msg) {
+      var who = GT.$('.top .who', root); if (who) who.textContent = 'Saving…';
       return GT.api(action, payload).then(function (r) { if (msg) GT.toast(msg); return load().then(function () { return r; }); }).catch(function (e) { GT.toast(e.message, true); });
     }
 
     function bind() {
-      GT.$$('[data-open]', root).forEach(function (tr) { tr.onclick = function () { loadDetail(tr.getAttribute('data-open')).catch(function (e) { GT.toast(e.message, true); }); }; });
+      // Rows: show "Opening…" straight away; the backend can take a few seconds to answer.
+      GT.$$('[data-open]', root).forEach(function (tr) {
+        tr.onclick = function () {
+          if (tr.dataset.busy) return;
+          tr.dataset.busy = '1'; tr.style.opacity = '.55'; tr.style.cursor = 'wait';
+          var cell = tr.querySelector('td'); if (cell) cell.insertAdjacentHTML('beforeend', '<div class="small" style="color:var(--gold)">Opening…</div>');
+          loadDetail(tr.getAttribute('data-open')).catch(function (e) {
+            GT.toast(e.message, true); delete tr.dataset.busy; tr.style.opacity = ''; tr.style.cursor = ''; render();
+          });
+        };
+      });
+      // The top-left wordmark goes back to the cohort list.
+      var brand = GT.$('.brand', root);
+      if (brand) brand.onclick = function (ev) { ev.preventDefault(); detail = null; openEmail = null; render(); };
       GT.$$('[data-resolve]', root).forEach(function (b) { b.onclick = function () { var id = b.getAttribute('data-resolve'); act('trResolveFlag', { flagId: id, note: (GT.$('[data-note="' + id + '"]', root) || {}).value || '' }, 'Flag resolved'); }; });
       var inv = GT.$('#invite', root);
-      if (inv) inv.onclick = function () { act('trInvite', { name: GT.$('#invName', root).value, email: GT.$('#invEmail', root).value, cohort: GT.$('#invCohort', root).value, role: GT.$('#invRole', root).value }, 'Invited'); };
+      if (inv) inv.onclick = function () {
+        inv.disabled = true; inv.textContent = 'Inviting…';
+        act('trInvite', { name: GT.$('#invName', root).value, email: GT.$('#invEmail', root).value, cohort: GT.$('#invCohort', root).value, role: GT.$('#invRole', root).value }, 'Invited')
+          .then(function () { var b = GT.$('#invite', root); if (b) { b.disabled = false; b.textContent = 'Invite'; } });
+      };
+      var rm = GT.$('#remove', root);
+      if (rm) rm.onclick = function () {
+        if (!rm.dataset.armed) { rm.dataset.armed = '1'; rm.textContent = 'Click again to remove'; return; }
+        rm.disabled = true; rm.textContent = 'Removing…';
+        var who = openEmail;
+        GT.api('trRemove', { email: who }).then(function () { GT.toast('Removed from Guide Training'); detail = null; openEmail = null; return load(); })
+          .catch(function (e) { GT.toast(e.message, true); rm.disabled = false; rm.textContent = 'Remove from training'; delete rm.dataset.armed; });
+      };
       var back = GT.$('#back', root); if (back) back.onclick = function () { detail = null; openEmail = null; render(); };
       GT.$$('[data-call]', root).forEach(function (b) { b.onclick = function () { act('trSetAttendance', { email: openEmail, callId: b.getAttribute('data-call'), attended: b.getAttribute('data-on') !== '1' }); }; });
       GT.$$('.seg button', root).forEach(function (b) { b.onclick = function () { GT.$$('button', b.parentNode).forEach(function (x) { x.classList.remove('on'); }); b.classList.add('on'); }; });
